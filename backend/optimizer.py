@@ -1,7 +1,3 @@
-"""
-Quantum Portfolio Optimizer using QAOA
-"""
-
 import numpy as np
 from dataclasses import dataclass
 from typing import List, Optional
@@ -38,14 +34,9 @@ class QuantumPortfolioOptimizer:
         self.covariance = covariance
         self.symbols = symbols
         self.n = len(symbols)
-        # Budget: how many assets QAOA must select. Defaults to half (rounded up);
-        # selecting all n would make the quantum step a no-op.
         self.num_assets = num_assets if num_assets is not None else (self.n + 1) // 2
         self.risk_factor = risk_factor
         self.qaoa_reps = qaoa_reps
-        # Annualized variances (~0.02-0.15) are much smaller than returns
-        # (~0.1-0.5); lambda scales the variance term so risk_factor gives a
-        # meaningful trade-off instead of collapsing into a single asset.
         self.risk_aversion = risk_aversion
 
     def _risk_weight(self) -> float:
@@ -70,10 +61,6 @@ class QuantumPortfolioOptimizer:
                     key = (self.symbols[i], self.symbols[j])
                     quadratic[key] = 2 * self._risk_weight() * self.covariance[i, j]
 
-        # Budget constraint as penalty * (sum(x) - k)^2. The constant k^2 term is
-        # included so the reported energy is the true objective, not offset by it.
-        # The penalty must exceed any objective gain from violating the budget;
-        # the sum of absolute coefficients is a safe upper bound on that gain.
         objective_scale = sum(abs(v) for v in linear.values()) + sum(abs(v) for v in quadratic.values())
         penalty = max(10.0, 1.0 + objective_scale)
         constant = penalty * self.num_assets ** 2
@@ -107,7 +94,6 @@ class QuantumPortfolioOptimizer:
         sel_cov = self.covariance[np.ix_(sel_idx, sel_idx)]
         n_sel = len(selected)
 
-        # Same mean-variance objective as the QUBO, now over continuous weights
         def objective(w):
             port_var = float(w @ sel_cov @ w)
             port_return = float(w @ sel_returns)
@@ -122,8 +108,6 @@ class QuantumPortfolioOptimizer:
         )
 
         opt_weights = mvo.x if mvo.success else np.ones(n_sel) / n_sel
-        # SLSQP leaves numerical dust (e.g. 1e-17) on assets it rejected; zero it
-        # out and renormalize so the UI never shows 0.0% rows.
         opt_weights = np.where(opt_weights < 1e-4, 0.0, opt_weights)
         opt_weights = opt_weights / opt_weights.sum()
         allocations = {sym: 0.0 for sym in self.symbols}
@@ -134,7 +118,6 @@ class QuantumPortfolioOptimizer:
         expected_return = float(np.dot(weights, self.returns))
         risk = float(np.sqrt(np.dot(weights.T, np.dot(self.covariance, weights))))
 
-        # Sharpe Ratio (assuming 5% risk-free rate)
         risk_free_rate = 0.05
         sharpe_ratio = (expected_return - risk_free_rate) / risk if risk > 0 else 0
 

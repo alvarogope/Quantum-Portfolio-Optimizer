@@ -12,12 +12,11 @@ const pct = v => `${(v * 100).toFixed(1)}%`
 const signedPct = v => `${v > 0 ? '+' : ''}${pct(v)}`
 
 const riskLabel = r => (r < 0.3 ? 'Conservative' : r > 0.7 ? 'Aggressive' : 'Balanced')
-// The amount is applied client-side, so only API inputs make a result stale
 const runKey = (symbols, risk) => `${[...symbols].sort().join(',')}|${risk}`
 
 function Window({ title, aside, className = '', children }) {
   return (
-    <div className={`bevel-out p-[3px] ${className}`}>
+    <div className={`bevel-out p-[0.1875rem] ${className}`}>
       <div className="titlebar flex items-center justify-between">
         <span>{title}</span>
         {aside}
@@ -30,7 +29,7 @@ function Window({ title, aside, className = '', children }) {
 function Metric({ label, value, hint }) {
   return (
     <div className="bevel-in px-3 py-2" title={hint}>
-      <dt className="text-[11px] text-dim cursor-help">{label}</dt>
+      <dt className="text-[0.6875rem] text-dim cursor-help">{label}</dt>
       <dd className="font-pixel text-2xl font-semibold tabular-nums leading-tight">{value}</dd>
     </div>
   )
@@ -38,18 +37,18 @@ function Metric({ label, value, hint }) {
 
 function Progress() {
   return (
-    <div className="bevel-in h-5 p-[2px] overflow-hidden" role="progressbar" aria-label="Running Quantum Optimization">
+    <div className="bevel-in h-5 p-[0.125rem] overflow-hidden" role="progressbar" aria-label="Running Quantum Optimization">
       <div className="marquee blocks h-full w-1/4" />
     </div>
   )
 }
 
 export default function App() {
-  const [stocks, setStocks] = useState(null) // null = loading, [] = failed
+  const [stocks, setStocks] = useState(null)
   const [stocksAttempt, setStocksAttempt] = useState(0)
   const [selected, setSelected] = useState([])
   const [risk, setRisk] = useState(0.5)
-  const [amount, setAmount] = useState('') // digits only
+  const [amount, setAmount] = useState('')
   const [result, setResult] = useState(null)
   const [lastRun, setLastRun] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -68,7 +67,6 @@ export default function App() {
   const canSubmit = !missing && !loading
   const isStale = result && lastRun && lastRun.key !== runKey(selected, risk)
 
-  // The backend's /stocks endpoint is the single source of truth for the stock list
   useEffect(() => {
     const controller = new AbortController()
     axios
@@ -85,7 +83,6 @@ export default function App() {
     setStocksAttempt(n => n + 1)
   }
 
-  // Enter anywhere (except on a control that handles Enter itself) runs the optimization
   useEffect(() => {
     const onKey = e => {
       if (e.key !== 'Enter' || e.target.closest?.('button, input, a, summary, textarea')) return
@@ -132,7 +129,6 @@ export default function App() {
     ? Object.entries(result.allocations).filter(([, w]) => w > 0).sort(([, a], [, b]) => b - a)
     : []
 
-
   return (
     <div className="min-h-screen flex flex-col">
       <header className="titlebar !py-2 !px-0">
@@ -153,7 +149,7 @@ export default function App() {
           </p>
         </div>
 
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22.5rem]">
           <form ref={formRef} onSubmit={onSubmit} noValidate className="space-y-6">
             <fieldset className="groupbox">
               <legend title="Select 2-9 assets for optimization">Select Assets</legend>
@@ -185,7 +181,7 @@ export default function App() {
                           {on && <span aria-hidden="true" className="size-1.5 bg-accent" />}
                           {symbol}
                         </span>
-                        <span className="block font-sans font-normal text-[11px] text-dim truncate">{name}</span>
+                        <span className="block font-sans font-normal text-[0.6875rem] text-dim truncate">{name}</span>
                       </span>
                     </button>
                   )
@@ -291,14 +287,14 @@ export default function App() {
                       <summary className="cursor-pointer text-xs text-dim">
                         QAOA Circuit · {lastRun.qubits} qubits
                       </summary>
-                      <pre className="bevel-in mt-2 p-2 text-[11px] leading-tight font-mono overflow-x-auto">{result.circuit}</pre>
+                      <pre className="bevel-in mt-2 p-2 text-[0.6875rem] leading-tight font-mono overflow-x-auto">{result.circuit}</pre>
                     </details>
                   )}
                 </div>
               ) : (
                 <div className="bevel-in h-56 flex flex-col items-center justify-center text-center">
                   <p className="text-dim">Run optimization to see results</p>
-                  <p className="mt-1 text-[11px] text-dim opacity-70">Press Enter or click button</p>
+                  <p className="mt-1 text-[0.6875rem] text-dim opacity-70">Press Enter or click button</p>
                 </div>
               )}
             </Window>

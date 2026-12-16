@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quantum Portfolio Optimizer")
 
-# CORS must be first
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -28,7 +27,6 @@ app.add_middleware(
 class OptimizeRequest(BaseModel):
     symbols: List[str]
     risk_factor: float = 0.5
-    # How many assets QAOA should select; defaults to half (rounded up)
     num_assets: Optional[int] = None
 
 
@@ -49,7 +47,6 @@ def stocks():
 
 @app.post("/optimize")
 def optimize(request: OptimizeRequest):
-    # Normalize tickers and drop duplicates (duplicate variable names crash the QUBO)
     symbols = list(dict.fromkeys(s.strip().upper() for s in request.symbols if s.strip()))
 
     if len(symbols) < 2:
@@ -79,7 +76,6 @@ def optimize(request: OptimizeRequest):
 
     result = opt.optimize()
 
-    # Draw the QAOA ansatz for the actual portfolio problem
     try:
         qubo = QuadraticProgramToQubo().convert(opt.build_qubo())
         operator, _ = qubo.to_ising()
