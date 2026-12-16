@@ -33,9 +33,8 @@ The approach is hybrid quantum-classical: QAOA determines which stocks to includ
 -  **GBP Allocation** - Investment amount input with per-stock GBP breakdown
 -  **Portfolio Metrics** - Expected Return, Volatility, Sharpe Ratio, and QAOA Energy
 -  **Circuit Visualization** - View the actual QAOA quantum circuit used for optimization
--  **Mobile Responsive** - Glassmorphism UI that works across screen sizes
+-  **Mobile Responsive** - Retro desktop-style UI that works across screen sizes
 -  **Keyboard Shortcut** - Press Enter to run optimization
--  **Toast Notifications** - Real-time feedback on optimization status
 -  **Metric Tooltips** - Inline explanations for each financial metric
 
 ---
@@ -46,7 +45,7 @@ The approach is hybrid quantum-classical: QAOA determines which stocks to includ
 ┌─────────────────────┐         ┌──────────────────────────┐
 │   React (Vite)      │ ──────▶ │   FastAPI (Python)       │
 │   Tailwind CSS      │         │   Uvicorn ASGI server    │
-│   Recharts          │         │   /optimize endpoint     │
+│   axios             │         │   /optimize, /stocks     │
 └─────────────────────┘         └──────────┬───────────────┘
                                             │
                           ┌─────────────────┴──────────────────┐
@@ -61,37 +60,42 @@ The approach is hybrid quantum-classical: QAOA determines which stocks to includ
 
 **Hybrid quantum-classical flow:**
 
-1. QAOA selects which stocks to include by solving a QUBO problem using quantum superposition
-2. scipy mean-variance optimization determines the exact allocation weight for each selected stock
+1. QAOA selects which stocks to include by approximately solving a QUBO problem
+2. scipy mean-variance optimization determines the exact allocation weight for each selected stock, using the same objective over continuous weights
 
 ---
 
 ## How QAOA Works
 
-Each stock is encoded as a binary qubit (include or exclude). The QUBO cost function encodes two objectives:
-
-- **Objective:** minimise risk - lambda x return
-- **Constraint:** select an appropriate number of assets
+Each stock is encoded as a binary variable xᵢ, one qubit per stock (include or exclude). With risk factor `r` (the UI slider, 0 to 1), the QUBO minimises:
 
 ```
-|0⟩ ──[H]──[Cost U(γ,C)]──[Mixer U(β,B)]──[Cost U(γ,C)]──[Mixer U(β,B)]──[Measure]──
-|0⟩ ──[H]──[Cost U(γ,C)]──[Mixer U(β,B)]──[Cost U(γ,C)]──[Mixer U(β,B)]──[Measure]──
+r · λ · xᵀΣx  −  (1 − r) · μᵀx  +  P · (Σxᵢ − k)²
+```
+
+- **μ, Σ:** annualised expected returns and covariance from one year of daily prices
+- **λ = 8:** risk-aversion scale. Variances (~0.02–0.15) are much smaller than returns (~0.1–0.5), so without it the slider would barely change the result
+- **Budget constraint:** select exactly `k` stocks, half of those chosen (rounded up) by default. The penalty `P` scales with the objective so the constraint always wins
+
+```
+|0⟩ ──[H]──[Cost U(γ,C)]──[Mixer U(β,B)]──[Measure]──
+|0⟩ ──[H]──[Cost U(γ,C)]──[Mixer U(β,B)]──[Measure]──
 ...
-       └──── COBYLA tunes γ, β ────┘
+       └── COBYLA tunes γ, β ──┘
 ```
 
-The circuit creates a superposition of all 2^n possible portfolios simultaneously, iteratively amplifies high-quality selections via cost and mixer layers, and collapses to the optimal stock subset on measurement.
+The circuit (one QAOA layer) starts in a superposition of all 2ⁿ possible selections. The cost and mixer layers are tuned so that low-energy, high-quality selections become the most likely measurement outcomes. QAOA is a heuristic: it usually finds a good selection but does not guarantee the optimum.
 
 | Step | Operation | Description |
 |---|---|---|
 | 1 | **Hadamard (H)** | Superposition of all possible stock combinations |
 | 2 | **Cost Layer U(γ,C)** | Encodes portfolio risk and return as phase rotations |
 | 3 | **Mixer Layer U(β,B)** | Explores the solution space |
-| 4 | **COBYLA Optimizer** | Classical tuning of γ, β parameters |
-| 5 | **Measurement** | Collapses to optimal stock selection |
+| 4 | **COBYLA Optimizer** | Classical tuning of γ, β parameters (up to 100 iterations) |
+| 5 | **Measurement** | Samples a likely low-energy stock selection |
 | 6 | **scipy** | Allocates weights across selected stocks |
 
-> **Memory limit:** Maximum 9 stocks (9 qubits) due to statevector simulation constraints.
+> **Limit:** Maximum 9 stocks (9 qubits). The circuit runs on a statevector simulator, and every COBYLA iteration re-simulates it, so runtime grows quickly with qubit count. 9 qubits keeps a request within serverless time limits.
 
 ---
 
@@ -102,14 +106,16 @@ quantum-portfolio-optimizer/
 ├── backend/
 │   ├── server.py       # FastAPI app, CORS config, /optimize endpoint
 │   ├── optimizer.py    # QuantumPortfolioOptimizer class, QUBO builder, QAOA + scipy
-│   ├── stock_data.py   # yfinance integration, returns and covariance calculation
-│   └── pyproject.toml  # Python dependencies (managed by uv)
-├── frontend/
-│   └── src/
-│       ├── App.jsx     # Main React component
-│       └── index.css   # Tailwind CSS imports
-├── vite.config.js      # Vite config with host binding
-└── package.json        # npm dependencies
+│   ├── stock_data.py   # yfinance integration, returns/covariance, stock list
+│   ├── pyproject.toml  # Python dependencies (managed by uv)
+│   ├── requirements.txt # Dependencies for the Vercel deployment
+│   └── vercel.json     # Vercel serverless config
+└── frontend/
+    ├── src/
+    │   ├── App.jsx     # Main React component
+    │   └── index.css   # Tailwind CSS and UI styles
+    ├── vite.config.js  # Vite config
+    └── package.json    # npm dependencies
 ```
 
 ---
@@ -118,7 +124,7 @@ quantum-portfolio-optimizer/
 
 ### Prerequisites
 
-- Python 3.12+
+- Python 3.14+
 - Node.js 18+
 - [uv](https://github.com/astral-sh/uv) for Python package management
 
@@ -141,34 +147,53 @@ npm run dev -- --host 127.0.0.1
 
 App available at `http://localhost:5173`
 
+By default the frontend calls the hosted backend. To use your local one, create `frontend/.env.local` with:
+
+```
+VITE_API_URL=http://localhost:8000
+```
+
 ---
 
 ## API
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/optimize` | Run QAOA optimization for selected stocks and risk profile |
+| POST | `/optimize` | Run QAOA optimization for selected stocks and risk factor |
+| GET | `/stocks` | List of stocks offered in the UI |
+| GET | `/health` | Health check |
 
-**Request body:**
+**`POST /optimize` request body:**
 ```json
 {
-  "tickers": ["AAPL", "MSFT", "GOOGL"],
-  "risk_tolerance": "balanced",
-  "investment_amount": 10000
+  "symbols": ["AAPL", "MSFT", "GOOGL", "JPM"],
+  "risk_factor": 0.5,
+  "num_assets": 2
 }
 ```
+
+| Field | Type | Description |
+|---|---|---|
+| `symbols` | string[] | 2–9 tickers. Trimmed, uppercased and de-duplicated |
+| `risk_factor` | float | 0 (maximise return) to 1 (minimise risk). Default `0.5` |
+| `num_assets` | int, optional | How many stocks QAOA selects. Default: half, rounded up |
 
 **Response:**
 ```json
 {
-  "allocations": { "AAPL": 0.45, "MSFT": 0.35, "GOOGL": 0.20 },
+  "allocations": { "AAPL": 0.45, "MSFT": 0.55, "GOOGL": 0.0, "JPM": 0.0 },
   "expected_return": 0.18,
-  "volatility": 0.12,
+  "risk": 0.12,
   "sharpe_ratio": 1.08,
-  "qaoa_energy": -3.42,
-  "circuit_diagram": "..."
+  "energy": 0.69,
+  "current_prices": { "AAPL": 230.1, "MSFT": 410.5, "GOOGL": 170.2, "JPM": 240.8 },
+  "circuit": "..."
 }
 ```
+
+`risk` is annualised volatility (standard deviation). `sharpe_ratio` assumes a 5% risk-free rate. `circuit` is a text drawing of the QAOA circuit, or `null` if drawing failed. The investment amount is applied in the frontend and is not sent to the API.
+
+Errors return `{"detail": "<message>"}` with status 400 (invalid input) or 500 (market data unavailable or unknown ticker).
 
 ---
 
@@ -176,8 +201,8 @@ App available at `http://localhost:5173`
 
 | Layer | Technology |
 |---|---|
-| Frontend | React, Vite, Tailwind CSS, Recharts |
-| Backend | FastAPI, Python 3.12, Uvicorn |
+| Frontend | React, Vite, Tailwind CSS, axios |
+| Backend | FastAPI, Python 3.14, Uvicorn |
 | Quantum | Qiskit, Qiskit-Aer, Qiskit-Algorithms, Qiskit-Optimization |
 | Optimization | QAOA (quantum), scipy mean-variance (classical) |
 | Market Data | yfinance (Yahoo Finance) |
@@ -190,9 +215,9 @@ App available at `http://localhost:5173`
 | Sector | Tickers |
 |---|---|
 | Tech Giants | AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA |
-| Major Banks | JPM, GS, MS, BAC, WFC, C, BRK-B, V |
+| Banks & Payments | JPM, GS, MS, BAC, C, HSBC, BCS, V |
 
-> Up to 9 stocks can be selected per optimization run due to quantum memory constraints (9 qubits max).
+The list is served by `GET /stocks` (defined in `backend/stock_data.py`), so editing it there updates the UI. Up to 9 stocks can be selected per run (9 qubits max).
 
 ---
 

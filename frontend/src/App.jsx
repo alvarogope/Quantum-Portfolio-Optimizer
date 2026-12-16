@@ -3,24 +3,6 @@ import axios from 'axios'
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'https://quantum-portfolio-optimizer-mu.vercel.app'
 
-const STOCKS = [
-  { symbol: 'AAPL', name: 'Apple' },
-  { symbol: 'GOOGL', name: 'Alphabet' },
-  { symbol: 'MSFT', name: 'Microsoft' },
-  { symbol: 'AMZN', name: 'Amazon' },
-  { symbol: 'NVDA', name: 'NVIDIA' },
-  { symbol: 'META', name: 'Meta' },
-  { symbol: 'TSLA', name: 'Tesla' },
-  { symbol: 'JPM', name: 'JPMorgan' },
-  { symbol: 'GS', name: 'Goldman Sachs' },
-  { symbol: 'MS', name: 'Morgan Stanley' },
-  { symbol: 'BAC', name: 'Bank of America' },
-  { symbol: 'C', name: 'Citigroup' },
-  { symbol: 'HSBC', name: 'HSBC' },
-  { symbol: 'BCS', name: 'Barclays' },
-  { symbol: 'V', name: 'Visa' },
-]
-
 const MIN_ASSETS = 2
 const MAX_ASSETS = 9
 const MAX_AMOUNT_DIGITS = 7
@@ -63,6 +45,8 @@ function Progress() {
 }
 
 export default function App() {
+  const [stocks, setStocks] = useState(null) // null = loading, [] = failed
+  const [stocksAttempt, setStocksAttempt] = useState(0)
   const [selected, setSelected] = useState([])
   const [risk, setRisk] = useState(0.5)
   const [amount, setAmount] = useState('') // digits only
@@ -83,6 +67,23 @@ export default function App() {
         : null
   const canSubmit = !missing && !loading
   const isStale = result && lastRun && lastRun.key !== runKey(selected, risk)
+
+  // The backend's /stocks endpoint is the single source of truth for the stock list
+  useEffect(() => {
+    const controller = new AbortController()
+    axios
+      .get(`${API_URL}/stocks`, { signal: controller.signal })
+      .then(({ data }) => setStocks(data.stocks))
+      .catch(err => {
+        if (!axios.isCancel(err)) setStocks([])
+      })
+    return () => controller.abort()
+  }, [stocksAttempt])
+
+  const retryStocks = () => {
+    setStocks(null)
+    setStocksAttempt(n => n + 1)
+  }
 
   // Enter anywhere (except on a control that handles Enter itself) runs the optimization
   useEffect(() => {
@@ -131,7 +132,6 @@ export default function App() {
     ? Object.entries(result.allocations).filter(([, w]) => w > 0).sort(([, a], [, b]) => b - a)
     : []
 
-  const status = loading ? 'Running Quantum Optimization...' : error ? 'Optimization failed' : result ? 'Optimized' : 'Ready'
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -160,8 +160,15 @@ export default function App() {
               <div className="flex justify-end -mt-1 mb-3 text-xs text-dim tabular-nums">
                 {selected.length} of {MAX_ASSETS}
               </div>
+              {stocks === null && <p className="text-xs text-dim">Loading stocks...</p>}
+              {stocks?.length === 0 && (
+                <p role="alert" className="text-xs text-accent">
+                  Could not load the stock list.{' '}
+                  <button type="button" onClick={retryStocks} className="underline">Retry</button>
+                </p>
+              )}
               <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-                {STOCKS.map(({ symbol, name }) => {
+                {stocks?.map(({ symbol, name }) => {
                   const on = selected.includes(symbol)
                   return (
                     <button
@@ -250,7 +257,7 @@ export default function App() {
                     <Metric label="Expected Return" value={signedPct(result.expected_return)} hint="Projected annual return based on historical data" />
                     <Metric label="Volatility" value={pct(result.risk)} hint="Standard deviation of returns (risk measure)" />
                     <Metric label="Sharpe Ratio" value={result.sharpe_ratio.toFixed(2)} hint="Risk-adjusted return (higher is better)" />
-                    <Metric label="QAOA Energy" value={result.energy.toFixed(2)} hint="Lower energy = better optimization solution" />
+                    <Metric label="QAOA Energy" value={result.energy.toFixed(2)} hint="Value of the QUBO objective for the selected assets. Lower is better, but only comparable between runs with the same stocks and risk level" />
                   </dl>
 
                   <div className="bevel-in">
@@ -301,9 +308,9 @@ export default function App() {
         <Window title="How it works" className="mt-14">
           <div className="grid gap-6 md:grid-cols-3">
             {[
-              ['1. The Problem', 'Portfolio optimization is about finding the best way to distribute money across assets to maximize returns while minimizing risk. With many stocks, there are millions of possible combinations to evaluate'],
-              ['2. The Quantum Approach', 'QAOA (Quantum Approximate Optimization Algorithm) uses quantum superposition to evaluate all possible portfolios simultaneously, then collapse to the optimal solution. A task that scales exponentially for classical computers.'],
-              ['3. Hybrid Solution', 'This app uses a hybrid approach: QAOA selects which assets to include, then classical optimization (scipy) determines the exact allocation percentages. Real stock data is fetched live from Yahoo Finance.'],
+              ['1. The Problem', 'Portfolio optimization is about distributing money across assets to maximize returns while minimizing risk. Choosing which subset of n stocks to hold has 2ⁿ possibilities, a number that grows exponentially as more stocks are added.'],
+              ['2. The Quantum Approach', 'Each stock becomes a qubit (hold or skip), and the risk-return trade-off is encoded as an energy function. QAOA (Quantum Approximate Optimization Algorithm) prepares a superposition over all selections and tunes the circuit so that low-energy, good portfolios become the most likely measurement. It is a heuristic, so it finds good answers but does not guarantee the best one.'],
+              ['3. Hybrid Solution', 'This app uses a hybrid approach: QAOA selects which assets to include, then classical optimization (scipy) determines the exact allocation percentages. Real stock data is fetched live from Yahoo Finance. The circuit runs on a simulator rather than real quantum hardware.'],
             ].map(([title, body]) => (
               <div key={title}>
                 <h3 className="font-pixel font-semibold text-base">{title}</h3>
@@ -316,7 +323,7 @@ export default function App() {
               ['Expected Return', 'Projected annual gain based on historical performance'],
               ['Volatility', 'Risk measure: How much returns fluctuate'],
               ['Sharpe Ratio', 'Risk adjusted return. Higher is better (above 1 is good)'],
-              ['QAOA Energy', 'Optimization score. Lower means better solution found'],
+              ['QAOA Energy', 'Objective value of the chosen selection. Lower is better for the same inputs'],
             ].map(([term, def]) => (
               <div key={term}>
                 <dt className="font-pixel font-semibold text-sm">{term}</dt>
@@ -326,14 +333,6 @@ export default function App() {
           </dl>
         </Window>
       </main>
-
-      <footer className="bevel-out !border-x-0 !border-b-0 px-1 py-1">
-        <div className="mx-auto max-w-5xl px-3 flex gap-1 text-[11px]">
-          <span className="bevel-in !bg-transparent flex-1 px-2 py-0.5">{status}</span>
-          <span className="bevel-in !bg-transparent px-2 py-0.5 hidden sm:block">Built with Qiskit + QAOA</span>
-          <span className="bevel-in !bg-transparent px-2 py-0.5">Quantum Portfolio Optimizer</span>
-        </div>
-      </footer>
     </div>
   )
 }

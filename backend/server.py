@@ -1,13 +1,17 @@
+import logging
+from typing import List, Optional
+
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List
-import numpy as np
+from qiskit.circuit.library import QAOAAnsatz
+from qiskit_optimization.converters import QuadraticProgramToQubo
 
 from stock_data import fetch_stock_data, get_sample_stocks
 from optimizer import QuantumPortfolioOptimizer
-from qiskit.circuit.library import QAOAAnsatz
-from qiskit_optimization.converters import QuadraticProgramToQubo
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Quantum Portfolio Optimizer")
 
@@ -24,6 +28,8 @@ app.add_middleware(
 class OptimizeRequest(BaseModel):
     symbols: List[str]
     risk_factor: float = 0.5
+    # How many assets QAOA should select; defaults to half (rounded up)
+    num_assets: Optional[int] = None
 
 
 @app.get("/")
@@ -43,13 +49,22 @@ def stocks():
 
 @app.post("/optimize")
 def optimize(request: OptimizeRequest):
-    if len(request.symbols) < 2:
+    # Normalize tickers and drop duplicates (duplicate variable names crash the QUBO)
+    symbols = list(dict.fromkeys(s.strip().upper() for s in request.symbols if s.strip()))
+
+    if len(symbols) < 2:
         raise HTTPException(status_code=400, detail="Select at least 2 stocks")
 
-    if len(request.symbols) > 9:
+    if len(symbols) > 9:
         raise HTTPException(status_code=400, detail="Maximum 9 stocks (qubit limit)")
 
-    data = fetch_stock_data(request.symbols)
+    if not 0.0 <= request.risk_factor <= 1.0:
+        raise HTTPException(status_code=400, detail="risk_factor must be between 0 and 1")
+
+    if request.num_assets is not None and not 1 <= request.num_assets <= len(symbols):
+        raise HTTPException(status_code=400, detail=f"num_assets must be between 1 and {len(symbols)}")
+
+    data = fetch_stock_data(symbols)
 
     if not data["success"]:
         raise HTTPException(status_code=500, detail=data.get("error", "Failed to fetch stock data"))
@@ -57,24 +72,21 @@ def optimize(request: OptimizeRequest):
     opt = QuantumPortfolioOptimizer(
         returns=np.array(data["expected_returns"]),
         covariance=np.array(data["covariance"]),
-        symbols=request.symbols,
-        num_assets=len(request.symbols),
+        symbols=symbols,
+        num_assets=request.num_assets,
         risk_factor=request.risk_factor
     )
 
     result = opt.optimize()
 
+    # Draw the QAOA ansatz for the actual portfolio problem
     try:
-        from qiskit_optimization import QuadraticProgram
-        qp = QuadraticProgram("portfolio")
-        for sym in request.symbols:
-            qp.binary_var(sym)
-        qubo_converter = QuadraticProgramToQubo()
-        qubo = qubo_converter.convert(qp)
+        qubo = QuadraticProgramToQubo().convert(opt.build_qubo())
         operator, _ = qubo.to_ising()
-        circuit = QAOAAnsatz(operator, reps=1)
-        circuit_drawing = circuit.draw(output='text').single_string()
-    except:
+        circuit = QAOAAnsatz(operator, reps=opt.qaoa_reps)
+        circuit_drawing = circuit.decompose().draw(output="text").single_string()
+    except Exception:
+        logger.exception("Failed to draw QAOA circuit")
         circuit_drawing = None
 
     return {
@@ -83,5 +95,6 @@ def optimize(request: OptimizeRequest):
         "risk": result.risk,
         "energy": result.energy,
         "sharpe_ratio": result.sharpe_ratio,
-        "current_prices": data["current_prices"]
+        "current_prices": data["current_prices"],
+        "circuit": circuit_drawing,
     }

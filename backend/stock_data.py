@@ -3,7 +3,7 @@ Fetch real stock data using yfinance
 """
 
 import yfinance as yf
-import numpy as np
+import pandas as pd
 from typing import List
 
 
@@ -12,25 +12,25 @@ def fetch_stock_data(symbols: List[str], period: str = "1y") -> dict:
     Fetch historical stock data and calculate returns + covariance.
     """
     try:
-        # Download data
-        data = yf.download(symbols, period=period, progress=False, group_by='ticker')
+        data = yf.download(symbols, period=period, progress=False)
 
         if data.empty:
             return {"success": False, "error": "No data returned from Yahoo Finance"}
 
-        # Handle single vs multiple symbols differently
-        if len(symbols) == 1:
-            close_prices = data["Close"].to_frame(name=symbols[0])
-        else:
-            # Extract Close prices for each symbol
-            close_prices = {}
-            for symbol in symbols:
-                if symbol in data.columns.get_level_values(0):
-                    close_prices[symbol] = data[symbol]["Close"]
-            close_prices = yf.download(symbols, period=period, progress=False)["Close"]
+        close_prices = data["Close"]
+        if isinstance(close_prices, pd.Series):
+            close_prices = close_prices.to_frame(name=symbols[0])
+
+        # yfinance sorts columns alphabetically; restore the caller's order so
+        # returns/covariance line up index-for-index with `symbols`.
+        close_prices = close_prices.reindex(columns=symbols)
+
+        invalid = [s for s in symbols if close_prices[s].isna().all()]
+        if invalid:
+            return {"success": False, "error": f"No price data for: {', '.join(invalid)}"}
 
         # Calculate daily returns
-        daily_returns = close_prices.pct_change().dropna()
+        daily_returns = close_prices.pct_change(fill_method=None).dropna()
 
         if daily_returns.empty:
             return {"success": False, "error": "Could not calculate returns"}
@@ -41,8 +41,9 @@ def fetch_stock_data(symbols: List[str], period: str = "1y") -> dict:
         # Annualized covariance matrix
         covariance = (daily_returns.cov() * 252).values.tolist()
 
-        # Get current prices
-        current_prices = close_prices.iloc[-1].to_dict()
+        # Latest valid price per symbol (the final row can contain NaN, which
+        # is not JSON-serializable)
+        current_prices = {s: float(close_prices[s].dropna().iloc[-1]) for s in symbols}
 
         return {
             "symbols": symbols,
@@ -63,16 +64,21 @@ def fetch_stock_data(symbols: List[str], period: str = "1y") -> dict:
 
 
 def get_sample_stocks() -> List[dict]:
-    """Return a list of popular stocks for the UI."""
+    """Return the stocks offered in the UI (single source of truth for the frontend)."""
     return [
-        {"symbol": "AAPL", "name": "Apple Inc."},
-        {"symbol": "GOOGL", "name": "Alphabet Inc."},
-        {"symbol": "MSFT", "name": "Microsoft Corp."},
-        {"symbol": "AMZN", "name": "Amazon.com Inc."},
-        {"symbol": "NVDA", "name": "NVIDIA Corp."},
-        {"symbol": "META", "name": "Meta Platforms Inc."},
-        {"symbol": "TSLA", "name": "Tesla Inc."},
-        {"symbol": "JPM", "name": "JPMorgan Chase"},
-        {"symbol": "V", "name": "Visa Inc."},
-        {"symbol": "JNJ", "name": "Johnson & Johnson"},
+        {"symbol": "AAPL", "name": "Apple"},
+        {"symbol": "GOOGL", "name": "Alphabet"},
+        {"symbol": "MSFT", "name": "Microsoft"},
+        {"symbol": "AMZN", "name": "Amazon"},
+        {"symbol": "NVDA", "name": "NVIDIA"},
+        {"symbol": "META", "name": "Meta"},
+        {"symbol": "TSLA", "name": "Tesla"},
+        {"symbol": "JPM", "name": "JPMorgan"},
+        {"symbol": "GS", "name": "Goldman Sachs"},
+        {"symbol": "MS", "name": "Morgan Stanley"},
+        {"symbol": "BAC", "name": "Bank of America"},
+        {"symbol": "C", "name": "Citigroup"},
+        {"symbol": "HSBC", "name": "HSBC"},
+        {"symbol": "BCS", "name": "Barclays"},
+        {"symbol": "V", "name": "Visa"},
     ]
