@@ -18,13 +18,13 @@ The approach is hybrid quantum-classical: QAOA determines which stocks to includ
 
 ---
 
-## 📸 Preview
+## Preview
 
 ![Quantum Portfolio Optimizer](https://github.com/alvarogope/Quantum-Portfolio-Optimizer/blob/master/assets/Preview.png)
 
 ---
 
-## ✨ Features
+## Features
 
 -  **QAOA Stock Selection** - Quantum circuit determines optimal stock inclusion via QUBO encoding
 -  **Classical Weight Optimization** - scipy mean-variance optimization allocates capital across selected stocks
@@ -40,7 +40,7 @@ The approach is hybrid quantum-classical: QAOA determines which stocks to includ
 
 ---
 
-## 🏗️ Architecture
+## Architecture
 
 ```
 ┌─────────────────────┐         ┌──────────────────────────┐
@@ -66,7 +66,7 @@ The approach is hybrid quantum-classical: QAOA determines which stocks to includ
 
 ---
 
-## ⚛️ How QAOA Works
+## How QAOA Works
 
 Each stock is encoded as a binary qubit (include or exclude). The QUBO cost function encodes two objectives:
 
@@ -95,7 +95,7 @@ The circuit creates a superposition of all 2^n possible portfolios simultaneousl
 
 ---
 
-## 🗂️ Project Structure
+## Project Structure
 
 ```
 quantum-portfolio-optimizer/
@@ -114,7 +114,7 @@ quantum-portfolio-optimizer/
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 
@@ -143,7 +143,7 @@ App available at `http://localhost:5173`
 
 ---
 
-## 📡 API
+## API
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -172,7 +172,7 @@ App available at `http://localhost:5173`
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 |---|---|
@@ -185,7 +185,7 @@ App available at `http://localhost:5173`
 
 ---
 
-## 📊 Available Stocks
+## Available Stocks
 
 | Sector | Tickers |
 |---|---|
@@ -196,6 +196,6 @@ App available at `http://localhost:5173`
 
 ---
 
-## 📄 License
+## License
 
 MIT License — see [LICENSE](LICENSE) for details.
